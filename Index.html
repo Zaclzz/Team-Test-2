@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Pickup Team Queue (1 Court)</title>
+<style>
+  body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif; margin: 24px; }
+  h1 { margin: 0 0 12px; }
+  .row { display: flex; gap: 16px; flex-wrap: wrap; }
+  .card { border: 1px solid #ddd; border-radius: 8px; padding: 16px; flex: 1 1 320px; }
+  .card h2 { margin-top: 0; }
+  label { display: block; font-size: 14px; margin-bottom: 6px; }
+  input[type="text"] { padding: 8px; width: 100%; box-sizing: border-box; }
+  button { padding: 8px 12px; cursor: pointer; border-radius: 6px; border: 1px solid #ccc; background: #f5f5f5; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  ul { list-style: none; padding-left: 0; margin: 8px 0 0; }
+  li { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px; border-bottom: 1px solid #eee; }
+  .pill { display: inline-block; padding: 6px 10px; border-radius: 999px; border: 1px solid #ddd; }
+  .team-slot { display: flex; align-items: center; justify-content: space-between; padding: 10px; border: 1px dashed #bbb; border-radius: 8px; min-height: 48px; }
+  .team-name { font-weight: 600; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  .muted { color: #666; font-size: 13px; }
+  .small { font-size: 12px; }
+  .danger { background:#ffecec; border-color:#f5c2c2; }
+  .success { background:#ecfff0; border-color:#c2f5cf; }
+  .info { background:#ecf3ff; border-color:#c2d7f5; }
+  .nowrap { white-space: nowrap; }
+</style>
+</head>
+<body>
+  <h1>Pickup Team Queue (One Court)</h1>
+  <p class="muted">Two teams play, others wait in a queue. Winner can stay (loser goes to back) or you can rotate both to the back on a timer.</p>
+
+  <div class="row">
+    <div class="card">
+      <h2>Add Teams</h2>
+      <label for="teamInput">Team name</label>
+      <div class="actions">
+        <input id="teamInput" type="text" placeholder="e.g., Blue Wolves"/>
+        <button id="addTeamBtn">Add to Queue</button>
+        <button id="autoFillBtn" title="Add four sample teams">Add Sample Teams</button>
+      </div>
+      <p class="small muted">Tip: As teams arrive, add them here. The app will auto-fill any empty court slot from the queue.</p>
+    </div>
+
+    <div class="card">
+      <h2>Settings</h2>
+      <div class="actions">
+        <button id="resetBtn" class="danger">Reset Queue</button>
+        <button id="saveBtn" class="success">Save</button>
+        <button id="loadBtn" class="info">Load</button>
+        <button id="clearStorageBtn">Clear Save</button>
+      </div>
+      <p class="small muted">Save/Load uses your browser's localStorage so the queue survives refreshes.</p>
+    </div>
+  </div>
+
+  <div class="row">
+    <div class="card">
+      <h2>On Court</h2>
+      <div class="team-slot" id="courtA">
+        <span class="team-name" id="courtAText">— empty —</span>
+        <div class="actions">
+          <button class="toBackBtn" data-slot="A" title="Send to back of queue">⇧ To Back</button>
+          <button class="removeBtn" data-slot="A" title="Remove from system">✖ Remove</button>
+        </div>
+      </div>
+      <div style="height:12px"></div>
+      <div class="team-slot" id="courtB">
+        <span class="team-name" id="courtBText">— empty —</span>
+        <div class="actions">
+          <button class="toBackBtn" data-slot="B" title="Send to back of queue">⇧ To Back</button>
+          <button class="removeBtn" data-slot="B" title="Remove from system">✖ Remove</button>
+        </div>
+      </div>
+
+      <div style="height:16px"></div>
+      <div class="actions">
+        <button id="aWinsBtn" class="success nowrap">A Wins (B → Back)</button>
+        <button id="bWinsBtn" class="success nowrap">B Wins (A → Back)</button>
+        <button id="bothBackBtn" class="nowrap">Rotate Both → Back</button>
+        <button id="fillCourtBtn" class="info nowrap">Fill Empty Court Slots</button>
+      </div>
+      <p class="small muted">Use win buttons when a game ends. “Fill Empty” pulls next teams from the queue into any open slot(s).</p>
+    </div>
+
+    <div class="card">
+      <h2>Queue <span class="pill" id="queueCount">0</span></h2>
+      <ul id="queueList"></ul>
+    </div>
+  </div>
+
+  <script>
+    const state = {
+      courtA: null,
+      courtB: null,
+      queue: [],
+      history: [] // optional: log of actions
+    };
+
+    function save() {
+      localStorage.setItem('pickupQueueState', JSON.stringify(state));
+    }
+    function load() {
+      const raw = localStorage.getItem('pickupQueueState');
+      if (!raw) return false;
+      try {
+        const obj = JSON.parse(raw);
+        state.courtA = obj.courtA ?? null;
+        state.courtB = obj.courtB ?? null;
+        state.queue = Array.isArray(obj.queue) ? obj.queue : [];
+        state.history = Array.isArray(obj.history) ? obj.history : [];
+        render();
+        return true;
+      } catch { return false; }
+    }
+    function clearStorage() {
+      localStorage.removeItem('pickupQueueState');
+    }
+
+    function render() {
+      // Court
+      document.getElementById('courtAText').textContent = state.courtA ?? '— empty —';
+      document.getElementById('courtBText').textContent = state.courtB ?? '— empty —';
+
+      // Queue
+      const ul = document.getElementById('queueList');
+      ul.innerHTML = '';
+      state.queue.forEach((team, idx) => {
+        const li = document.createElement('li');
+        const left = document.createElement('span');
+        left.textContent = team;
+
+        const right = document.createElement('span');
+        right.className = 'actions';
+        const upBtn = document.createElement('button');
+        upBtn.textContent = '↑';
+        upBtn.title = 'Move up';
+        upBtn.onclick = () => moveInQueue(idx, Math.max(0, idx - 1));
+
+        const downBtn = document.createElement('button');
+        downBtn.textContent = '↓';
+        downBtn.title = 'Move down';
+        downBtn.onclick = () => moveInQueue(idx, Math.min(state.queue.length - 1, idx + 1));
+
+        const toCourtBtn = document.createElement('button');
+        toCourtBtn.textContent = '→ Court';
+        toCourtBtn.title = 'Send to any empty court slot';
+        toCourtBtn.onclick = () => sendQueuedTeamToCourt(idx);
+
+        const removeBtn = document.createElement('button');
+        removeBtn.textContent = '✖';
+        removeBtn.title = 'Remove from system';
+        removeBtn.onclick = () => removeFromQueue(idx);
+
+        right.appendChild(upBtn);
+        right.appendChild(downBtn);
+        right.appendChild(toCourtBtn);
+        right.appendChild(removeBtn);
+
+        li.appendChild(left);
+        li.appendChild(right);
+        ul.appendChild(li);
+      });
+
+      document.getElementById('queueCount').textContent = state.queue.length;
+    }
+
+    function addTeam(name) {
+      const trimmed = (name || '').trim();
+      if (!trimmed) return;
+      // Place directly on court if any slot is empty
+      if (!state.courtA) { state.courtA = trimmed; }
+      else if (!state.courtB) { state.courtB = trimmed; }
+      else { state.queue.push(trimmed); }
+      render();
+    }
+
+    function sendQueuedTeamToCourt(queueIdx) {
+      if (queueIdx < 0 || queueIdx >= state.queue.length) return;
+      const team = state.queue.splice(queueIdx, 1)[0];
+      if (!state.courtA) state.courtA = team;
+      else if (!state.courtB) state.courtB = team;
+      else state.queue.unshift(team); // if no space, put back at front
+      render();
+    }
+
+    function removeFromQueue(queueIdx) {
+      state.queue.splice(queueIdx, 1);
+      render();
+    }
+
+    function moveInQueue(fromIdx, toIdx) {
+      if (fromIdx === toIdx) return;
+      const team = state.queue.splice(fromIdx, 1)[0];
+      state.queue.splice(toIdx, 0, team);
+      render();
+    }
+
+    function toBack(slot) {
+      if (slot === 'A' && state.courtA) {
+        state.queue.push(state.courtA);
+        state.courtA = null;
+      } else if (slot === 'B' && state.courtB) {
+        state.queue.push(state.courtB);
+        state.courtB = null;
+      }
+      autoFillCourt();
+      render();
+    }
+
+    function removeFromCourt(slot) {
+      if (slot === 'A') state.courtA = null;
+      if (slot === 'B') state.courtB = null;
+      autoFillCourt();
+      render();
+    }
+
+    function autoFillCourt() {
+      if (!state.courtA && state.queue.length) state.courtA = state.queue.shift();
+      if (!state.courtB && state.queue.length) state.courtB = state.queue.shift();
+    }
+
+    function aWins() {
+      // B loses to back; A stays; fill empty
+      if (state.courtB) state.queue.push(state.courtB);
+      state.courtB = null;
+      autoFillCourt();
+      render();
+    }
+
+    function bWins() {
+      if (state.courtA) state.queue.push(state.courtA);
+      state.courtA = null;
+      autoFillCourt();
+      render();
+    }
+
+    function bothToBack() {
+      if (state.courtA) state.queue.push(state.courtA);
+      if (state.courtB) state.queue.push(state.courtB);
+      state.courtA = null;
+      state.courtB = null;
+      autoFillCourt();
+      render();
+    }
+
+    // Wire up UI
+    document.getElementById('addTeamBtn').onclick = () => {
+      const inp = document.getElementById('teamInput');
+      addTeam(inp.value);
+      inp.value = '';
+      inp.focus();
+    };
+
+    document.getElementById('autoFillBtn').onclick = () => {
+      ['Team Alpha', 'Team Bravo', 'Team Charlie', 'Team Delta'].forEach(addTeam);
+    };
+
+    document.querySelectorAll('.toBackBtn').forEach(btn => {
+      btn.onclick = (e) => toBack(e.target.dataset.slot);
+    });
+    document.querySelectorAll('.removeBtn').forEach(btn => {
+      btn.onclick = (e) => removeFromCourt(e.target.dataset.slot);
+    });
+
+    document.getElementById('aWinsBtn').onclick = aWins;
+    document.getElementById('bWinsBtn').onclick = bWins;
+    document.getElementById('bothBackBtn').onclick = bothToBack;
+    document.getElementById('fillCourtBtn').onclick = () => { autoFillCourt(); render(); };
+
+    document.getElementById('resetBtn').onclick = () => {
+      if (!confirm('Reset court and clear entire queue?')) return;
+      state.courtA = null; state.courtB = null; state.queue = []; state.history = [];
+      render();
+    };
+    document.getElementById('saveBtn').onclick = save;
+    document.getElementById('loadBtn').onclick = () => {
+      if (!load()) alert('No saved queue found.');
+    };
+    document.getElementById('clearStorageBtn').onclick = () => {
+      clearStorage();
+      alert('Saved queue cleared from localStorage.');
+    };
+
+    // Initial render + try auto-load existing state
+    load(); // if nothing to load, render() will be called later by add actions
+    render();
+  </script>
+</body>
+</html>
